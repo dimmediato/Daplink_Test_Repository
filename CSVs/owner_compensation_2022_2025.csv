@@ -1,0 +1,9 @@
+year,owner,lead,fte,wage,employer_tax,health,market_wage,market_tax
+2022,"Grant Testwell, DDS",True,1.0,191250.0,11887.12,14400.0,180000.0,11724.0
+2022,"Nora Mockridge, DDS",False,0.4,74600.0,5706.9,0.0,72000.0,5508.0
+2023,"Grant Testwell, DDS",True,1.0,187400.0,12649.7,15600.0,180000.0,12542.4
+2023,"Nora Mockridge, DDS",False,0.4,70900.0,5423.85,0.0,72000.0,5508.0
+2024,"Grant Testwell, DDS",True,1.0,176450.0,13011.72,16900.0,180000.0,13063.2
+2024,"Nora Mockridge, DDS",False,0.4,66300.0,5071.95,0.0,72000.0,5508.0
+2025,"Grant Testwell, DDS",True,1.0,56200.0,4299.3,5900.0,59178.08,4527.12
+2025,"Nora Mockridge, DDS",False,0.4,21900.0,1675.35,0.0,23671.23,1810.85

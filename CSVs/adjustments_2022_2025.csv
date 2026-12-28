@@ -1,0 +1,22 @@
+year,account,item,category,amount,status,evidence
+2022,6000,Rent to market,market terms,-18000.0,accepted,Broker rent opinion
+2022,7010,Personal use of vehicle,personal,5396.0,accepted,Mileage log: 38% personal miles
+2022,7020,Owner's chosen donations,personal,2150.0,accepted,Donation receipts
+2022,7030,Routine legal work,one-time,940.0,rejected,Recurs every year
+2022,7040,Miscellaneous,personal,412.18,rejected,No itemized detail
+2022,7050,Continuing education travel,personal,1836.72,rejected,Required training is a business cost
+2023,6000,Rent to market,market terms,-18000.0,accepted,Broker rent opinion
+2023,7010,Personal use of vehicle,personal,5477.6,accepted,Mileage log: 41% personal miles
+2023,7020,Owner's chosen donations,personal,1825.0,accepted,Donation receipts
+2023,7030,Lease dispute,one-time,2600.0,accepted,"Law firm invoice, matter closed"
+2023,7040,Miscellaneous,personal,688.47,rejected,No itemized detail
+2023,7050,Family trip,personal,912.4,accepted,Card statement and itinerary
+2024,4910,Insurance payment for burst pipe,one-time,-12000.0,accepted,Insurer remittance
+2024,6000,Rent to market,market terms,-18000.0,accepted,Broker rent opinion
+2024,7010,Personal use of vehicle,personal,4658.4,accepted,Mileage log: 36% personal miles
+2024,7020,Owner's chosen donations,personal,2400.0,accepted,Donation receipts
+2024,7030,Routine legal work,one-time,1180.0,rejected,Recurs every year
+2024,7040,Miscellaneous,personal,295.63,rejected,No itemized detail
+2024,7200,Burst pipe repair,one-time,18400.0,accepted,Contractor invoice and claim file
+2025,6000,Rent to market,market terms,-5479.45,accepted,Broker rent opinion
+2025,7010,Personal use of vehicle,personal,1192.5,rejected,No mileage log for 2025
