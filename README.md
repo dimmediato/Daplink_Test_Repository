@@ -1,59 +1,93 @@
 # Dental Practice Valuation: OCR, RAG and LLM Reporting
 
-This project reads a dental practice's documents, works out what the practice really earns, and uses a language model to write a report and answer questions about it. The calculations are done in code. The model only explains them, and what it writes is checked against its sources.
+What does a dental practice really earn once you strip out the owner's personal costs, one-time bills and unusual pay? This project works that out from the practice's books, then uses a language model to explain the result in a written report and answer questions about it.
 
-**All practice data is invented.** The practice, people and figures come from `Build_Demo_Data.ipynb`. `DATA_NOTES.md` shows how each number was calculated.
+**The math is done in code, never by the model.** The model gets finished figures and the rules behind them. Its answers are then checked automatically for made-up numbers and citations.
 
-## What it measures
+**All practice data is invented**, including the people. `Build_Demo_Data.ipynb` creates it, and `DATA_NOTES.md` shows how each number was calculated.
+
+## The result
 
 | Measure | Question it answers | 2022 | 2023 | 2024 |
 | --- | --- | ---: | ---: | ---: |
 | Net income | What do the books say? | 103,455 | 35,205 | -64,887 |
-| Adjusted EBITDA | What is left after paying every dentist market pay? | 180,633 | 105,080 | -12,605 |
-| SDE | What could one full-time owner-dentist take? | 372,357 | 297,622 | 180,458 |
+| Adjusted EBITDA | What is left after paying every owner market pay? | 180,633 | 105,080 | -12,605 |
+| Seller's Discretionary Earnings (SDE) | What could one full-time owner-dentist take? | 372,357 | 297,622 | 180,458 |
 
-SDE is Seller's Discretionary Earnings. An adjustment counts only if the amount is in net income, comes from a ledger entry, has evidence, and would not carry over to a new owner. Adjustments can also lower earnings, for example when the practice pays its owner less than market rent.
+In 2024 the same practice still paid off for a dentist who would work in it, but lost money for a group that would have to hire one. That is why the two measures are kept apart.
 
 ## How it works
 
-1. **Read the documents.** `pdftodata_PMS.ipynb` runs OCR on scanned productivity reports. `SDE_Calculation.ipynb` reads P&L detail and scanned tax summaries.
-2. **Check and calculate.** `earnings.py` ties the books to the tax return, tests every adjustment, and works out SDE by two routes that must agree. If a check fails, the pipeline stops.
-3. **Retrieve the rules.** `RAG/pipeline_rag.py` searches two sets of text: general method rules and this client's own record. One client's record can't be returned for another.
-4. **Write and check.** The model gets the figures and the retrieved rules. Code then fails a section if it uses a figure that isn't in the sources, cites something that wasn't retrieved, or gives one provider's figure to another.
+```mermaid
+flowchart LR
+    A[Books, tax return,<br>productivity data] --> B{Do the books<br>pass every check?}
+    B -- no --> X[Stop]
+    B -- yes --> C[Calculate SDE and<br>Adjusted EBITDA]
+    C --> E[Language model<br>writes the text]
+    D[Method rules and<br>client record] --> R[Find the relevant<br>passages] --> E
+    E --> F[Check numbers<br>and citations] --> G[Report and answers,<br>problems flagged]
+```
 
-It gives a value range only when earnings are positive and the multiple has a named source. Otherwise it says why not.
+### 1. Check the books
 
-## Files
+`earnings.py` stops the run if anything is wrong. It checks that:
 
-| File | What it does |
+- the books match the tax return, to within a dollar
+- each adjustment is to an account in that year's P&L, for no more than was charged to it
+- each adjustment has evidence listed, and nothing is counted twice
+- SDE comes out the same by two separate routes
+
+Adjustments can lower earnings too. This practice pays its owner less than market rent, so its earnings are reduced by the difference.
+
+### 2. Find the relevant rules
+
+`RAG/pipeline_rag.py` splits two documents into 33 short passages: the general method rules and this client's own record. It searches them by meaning, using a small embedding model that runs on your computer. Each question gets four passages, at least two from each document, so the client's details can't crowd out the rules.
+
+A client's passages are blocked from any search made for a different client.
+
+### 3. Write and check
+
+The model is told to quote figures exactly and to cite a passage for every rule. Each section or answer is then marked PASS or FAIL:
+
+| Check | What it catches |
 | --- | --- |
-| `Build_Demo_Data.ipynb` | Creates the CSVs, sample PDFs and client record |
-| `SDE_Calculation.ipynb` | Works through SDE and Adjusted EBITDA step by step |
-| `earnings.py` | The calculation and its checks, shared by both notebooks |
-| `pdftodata_PMS.ipynb` | Scanned report to CSV, with an accuracy check |
-| `RAG/RAG_Retrieval_Layer.ipynb` | Explains and tests retrieval step by step |
-| `RAG/pipeline_rag.py` | The retrieval and checking code the pipeline imports |
-| `RAG/Method_Standards.md` | The earnings rules, each marked with what it rests on |
-| `RAG_Question_Pipeline.ipynb` | The full report and Q&A |
-| `Survey_Sample.ipynb` | Analysis of an anonymous patient survey, shared with permission |
+| Unsupported number | A figure that isn't in the data or the passages |
+| Bad citation | A source that wasn't retrieved, or doesn't exist |
+| Missing citation | A report section, or a rules-only answer, that cites nothing |
+| Wrong provider | One dentist's production credited to another |
+| Leaky refusal | "I can't answer that" followed by figures anyway |
 
-The survey notebook shows its saved results. Its source file isn't included, so it can't be re-run.
+A FAIL is a flag for a person. The text still appears in the report, so read the results before using it.
+
+The report gives a value range only if earnings are positive and someone has supplied a multiple with a named source. None is supplied here, so it explains why there is no range.
+
+## The other notebooks
+
+These stand on their own. The report reads the demo CSVs, not their output.
+
+- **`SDE_Calculation.ipynb`** walks through the earnings calculation one step at a time. It reads the sample P&L files and scanned tax summaries, and confirms they match the CSVs. It also makes five mistakes on purpose to show they get caught.
+- **`pdftodata_PMS.ipynb`** turns scanned productivity reports into tables with OCR. A row without five clean numbers is left blank and listed for a person to check.
+- **`RAG/RAG_Retrieval_Layer.ipynb`** builds the search step by step and explains each choice.
+- **`Survey_Sample.ipynb`** analyzes an anonymous patient survey, shared with permission. It shows saved results only, because the source file isn't included.
 
 ## Run it
 
-1. Install the packages with `pip install -r requirements.txt`.
-2. For the OCR notebooks, also install [Tesseract](https://github.com/tesseract-ocr/tesseract).
-3. Copy `Key.env.example` to `Key.env` and add an [OpenRouter](https://openrouter.ai/) key.
-4. Open `RAG_Question_Pipeline.ipynb` and run it from the top.
+1. Run `pip install -r requirements.txt`.
+2. Copy `Key.env.example` to `Key.env` and add an [OpenRouter](https://openrouter.ai/) key.
+3. Open `RAG_Question_Pipeline.ipynb` and run it from the top. It saves the report as `Demo_Report.md`.
 
-The first run downloads a small embedding model (about 90 MB). Cells 1 to 9 work without a key. If the default model is busy, cell 6B of the retrieval notebook tests other free ones.
+The first run downloads the embedding model, about 90 MB. Cells 1 to 9 work without a key. If the default model is busy, cell 6B of the retrieval notebook tests other free ones.
+
+`SDE_Calculation.ipynb` and `pdftodata_PMS.ipynb` also need [Tesseract](https://github.com/tesseract-ocr/tesseract).
 
 ## Known limits
 
-- OCR garbles a few rows in the sample scans. Any row without five clean numbers is left blank and listed for a person to check. A digit misread as another digit can still get through.
-- The number check ignores minus signs, so it would not catch a loss described as a profit.
-- The checks compare the model's answer with its sources. They can't tell whether a source is itself out of date.
-- Market pay and market rent are invented here. Real work needs a salary survey and a rent opinion.
+- The code checks that evidence is listed for an adjustment. A person still has to judge whether it is good enough.
+- The number check ignores minus signs, so it would miss a loss described as a profit. It also skips one- and two-digit whole numbers.
+- The wrong-provider check covers dentists only, and only sentences that name one of them.
+- The checks can't tell whether a source is itself wrong or out of date.
+- OCR can still misread one digit as another without being flagged.
+- Market pay and market rent are invented. Real work needs a salary survey and a rent opinion, and an accountant should review the method.
 
 ## Sources for the method
 
