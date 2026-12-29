@@ -50,7 +50,7 @@ The first run downloads a small embedding model (about 90 MB). Cells 1 to 9 work
 
 ## Known limits
 
-- OCR misreads a few cells in the sample scans. The notebook lists each one instead of correcting it silently.
+- OCR garbles a few rows in the sample scans. Any row without five clean numbers is left blank and listed for a person to check. A digit misread as another digit can still get through.
 - The number check ignores minus signs, so it would not catch a loss described as a profit.
 - The checks compare the model's answer with its sources. They can't tell whether a source is itself out of date.
 - Market pay and market rent are invented here. Real work needs a salary survey and a rent opinion.
