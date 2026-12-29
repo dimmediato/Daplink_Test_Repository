@@ -278,15 +278,16 @@ def summary():
 
 # --- guardrails ---------------------------------------------------------------------
 #
-# These live here rather than in a notebook because they are coupled to the chunker: the
-# citation pattern matches the id scheme built above, and _label parses the breadcrumbs
-# the chunker writes. Splitting them apart would hide that coupling, not remove it.
-
-# --- guardrails ---------------------------------------------------------------------
+# The rule: every figure in generated text is in the supplied data, or in a passage cited
+# in the same paragraph. Anything else fails, and the caller withholds text that fails.
 
 _IDS = '|'.join(map(re.escape, SOURCES))          # the corpus names double as id prefixes
 CITE = re.compile(rf'\[((?:{_IDS})-\d+)\]')
-NUM  = re.compile(r'\$?\d[\d,]*(?:\.\d+)?%?')
+
+# A citation-shaped string that is not a real id: [policy], [NOTES], [FIGURES].
+# These come from provenance marks inside the chunk text, reused by the model as though
+# they were sources. CITE never matches them, so without this they pass unnoticed.
+_CITEISH = re.compile(rf'\[(?!(?:{_IDS})-\d+\])[^\]]{{1,60}}\]')
 
 # An abstention is the whole reply, not a phrase inside one. Anchoring to the opening and
 # capping the length stops a substantive section containing "not present" from being read
@@ -295,7 +296,34 @@ ABSTAIN = re.compile(
     r'^\W*(?:not covered by|the sources? (?:do|does) not|'
     r'i (?:cannot|can\'t|am unable to) answer|no information)', re.I)
 
-_BARE_SMALL = re.compile(r'^\d{1,2}%?$')
+# Numerals that point at something rather than state an amount: list markers and
+# references like "method §5.2". Removed from both sides, so an invented "7 providers"
+# cannot pass because a heading happened to be numbered 7.
+_POINTERS = re.compile(r'^\s*\d{1,2}[.)]\s+|§+\s*\d+(?:\.\d+)*|\bsection \d{1,2}(?:\.\d+)*\b(?!\d)', re.M | re.I)
+
+_NUMBER = re.compile(r'(?P<open>\()?(?P<minus>(?<![\w.])[-−]\s?)?\$?(?P<minus2>(?<=\$)[-−])?'
+                     r'(?P<n>\d[\d,]*(?:\.\d+)?)(?P<pct>\s?%| percent\b)?(?P<close>\))?')
+
+# Counts written as words are figures too. "One" is left out: it is usually a pronoun.
+_WORDS = {w: n for n, w in enumerate(
+    'two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen '
+    'sixteen seventeen eighteen nineteen twenty'.split(), 2)}
+_WORDS.update(thirty=30, forty=40, fifty=50, sixty=60, seventy=70, eighty=80, ninety=90)
+_WORD = re.compile(r'\b(' + '|'.join(_WORDS) + r')\b', re.I)
+
+# Words that state a calculation the model was told not to make.
+_DERIVED = re.compile(r'\b(half|halved|double[ds]?|triple[ds]?|twice|thrice|quarter|hundreds?|'
+                      r'thousands?|millions?|dozens?|two-thirds|one-third)\b', re.I)
+
+# In the same sentence, these make an unsigned amount read as a loss or a reduction.
+_NEGATIVE = re.compile(r'\b(loss|losses|lost|losing|negative|deficit|shortfall|minus|less|'
+                       r'reduc\w+|lower(?:s|ed|ing)?|subtract\w*|remov\w+|deduct\w*)\b', re.I)
+
+_YEAR = re.compile(r'(?:19|20)\d\d')
+
+
+def sentences(text):
+    return [x for x in re.split(r'(?<=[.!?;])\s+|\n+', text) if x.strip()]
 
 
 def _abstained(body):
@@ -303,62 +331,95 @@ def _abstained(body):
     return bool(ABSTAIN.match(s)) and len(s) < 300
 
 
-def _numbers(text):
-    """Extract numbers normalized so $1,234.00 / 1234 / 1,234.0 compare equal.
+def _figures(text):
+    """Every figure as (value, is_percent, is_negative, as written).
 
-    Bare one- and two-digit integers are skipped: they are list markers, section numbers
-    and paragraph counts far more often than figures, and a check that flags them trains
-    the reader to ignore it. A real figure carries a separator, a decimal, or a symbol.
-    The cost is real -- an invented "7 providers" now passes -- and worth paying.
+    $1,234.00, 1234 and 1,234.0 compare equal. 38% and 38 do not: a share is not a count.
     """
-    out = set()
-    for tok in NUM.findall(text):
-        if _BARE_SMALL.match(tok):
-            continue
+    text, out = _POINTERS.sub(' ', text), []
+    for m in _NUMBER.finditer(text):
         try:
-            out.add(float(tok.replace('$', '').replace(',', '').rstrip('%')))
+            value = float(m['n'].replace(',', ''))
         except ValueError:
-            pass
+            continue
+        # (1,234.00) is accounting style for a loss; (120 days) and (38%) are not.
+        wrapped = bool(m['open'] and m['close'] and '.' in m['n'] and not m['pct'])
+        out.append((value, bool(m['pct']), bool(m['minus'] or m['minus2'] or wrapped), m[0].strip()))
+    out += [(float(_WORDS[m[1].lower()]), False, False, m[1]) for m in _WORD.finditer(text)]
     return out
 
-# A citation-shaped string that is not a real id: [policy], [NOTES], [FIGURES].
-# These come from provenance marks inside the chunk text, reused by the model as though
-# they were sources. CITE never matches them, so without this they pass unnoticed.
-_CITEISH = re.compile(rf'\[(?!(?:{_IDS})-\d+\])[^\]]{{1,60}}\]')
+
+def _source_text(chunk):
+    """A passage without its section numbers, which are not figures anyone can quote."""
+    heading = ' '.join(_NUMBERING.sub('', p).strip() for p in chunk["heading"].split(">"))
+    return heading + '\n' + chunk["text"].split('\n\n', 1)[-1]
+
+
+def _unsupported(body, source, echo=()):
+    """Figures in body that source does not contain, and figures whose sign was changed."""
+    signs = {}
+    for value, pct, neg, _ in _figures(source):
+        signs.setdefault((value, pct), set()).add(neg)
+
+    missing, flipped = [], []
+    for sent in sentences(_POINTERS.sub(' ', body)):        # before splitting: "1. " ends in a period
+        for value, pct, neg, written in _figures(sent):
+            if written in echo:
+                continue
+            known = signs.get((value, pct))
+            if known is None:
+                missing.append(written)
+            elif value and neg not in known and (neg or not _NEGATIVE.search(sent)):
+                flipped.append(written)
+    known_words = {w.lower() for w in _DERIVED.findall(source)}
+    missing += [w for w in _DERIVED.findall(body) if w.lower() not in known_words]
+    return sorted(set(missing)), sorted(set(flipped))
+
+
 def check(text, retrieved_ids, question="", extra_context="", requires_citation=True):
     """Compare generated text against the sources it was given.
 
-    extra_context carries figures computed outside the corpus. Without it every
-    correctly-quoted CSV figure reads as unsupported, because it appears in no chunk.
+    extra_context carries figures computed outside the corpus: the source cells.
 
-    requires_citation=False for answers that legitimately rest on supplied figures
-    alone -- a per-provider question the corpus has no rule about. Only the caller knows
-    this; check() sees extra_context on every report section too.
+    A figure that is not in extra_context must be in a passage cited in the same paragraph.
+    Being retrieved is not enough, because the reader is only pointed at what is cited.
 
-    What this cannot catch: whether retrieval was permitted to return those chunks, and
-    whether a retrieved figure has been superseded. A faithful citation of a stale number
-    passes. That gap is closed in the corpus, not here.
+    A figure in the question is not a source. Only a year may be repeated from it, so the
+    text can say that a year is not covered. A refusal may repeat anything it was asked.
+
+    requires_citation=False for answers that legitimately rest on supplied figures alone.
+
+    What this cannot catch: a real figure attached to the wrong claim. The caller checks
+    the cases it has labels for: provider, year and measure.
     """
-    body   = CITE.sub(' ', text)          # strip markers: "[method-06]" would read as 6
-    source = "\n".join(by_id[i]["text"] for i in retrieved_ids) + "\n" + extra_context
-
     cited     = set(CITE.findall(text))
-    abstained = _abstained(body)
+    abstained = _abstained(CITE.sub(' ', text))
     bad_cites = cited - set(retrieved_ids)
     malformed = sorted(set(_CITEISH.findall(text)))
-    # Numbers echoed from the question aren't the model's -- exclude them from both checks.
-    unsupported = _numbers(body) - _numbers(source) - _numbers(question)
-    leaked      = sorted(_numbers(body) - _numbers(question)) if abstained else []
+
+    asked = {w for *_, w in _figures(question)}
+    echo  = asked if abstained else {w for w in asked if _YEAR.fullmatch(w)}
+
+    missing, flipped = set(), set()
+    for para in re.split(r'\n\s*\n', text):
+        here   = [by_id[i] for i in CITE.findall(para) if i in by_id and i in retrieved_ids]
+        source = "\n".join([extra_context] + [_source_text(c) for c in here])
+        m, f = _unsupported(CITE.sub(' ', para), source, echo)
+        missing.update(m)
+        flipped.update(f)
+
+    leaked = sorted({w for *_, w in _figures(CITE.sub(' ', text))} - asked) if abstained else []
+    uncited = not cited and not abstained and requires_citation
 
     return {"cited": sorted(cited),
             "fabricated_citations": sorted(bad_cites),
             "malformed_citations":  malformed,
-            "unsupported_numbers":  sorted(unsupported),
+            "unsupported_numbers":  sorted(missing),
+            "wrong_sign":           sorted(flipped),
             "leaked_in_refusal":    leaked,
-            "uncited":              not cited and not abstained and requires_citation,
+            "uncited":              uncited,
             "abstained":            abstained,
-            "pass": not bad_cites and not malformed and not unsupported and not leaked
-                    and (bool(cited) or abstained or not requires_citation)}
+            "pass": not (bad_cites or malformed or missing or flipped or leaked or uncited)}
 
 
 CORPUS_LABEL = {None: "Method", "demo": "Client record"}
