@@ -1,0 +1,17 @@
+# Keys
+.env
+*.env
+
+# Real client documents never belong here
+P&L and Taxes/
+*_private*
+Sample_Data_Edited.xlsx
+
+# Rebuilt by the notebooks
+OCR_Output/
+RAG/chunks.json
+
+# Python and Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
